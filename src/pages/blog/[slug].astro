@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import PageIntro from '../../components/PageIntro.astro';
+import { siteName, trgLogo } from '../../data/branding';
 import { getCollection, render } from 'astro:content';
 
 export async function getStaticPaths() {
@@ -56,11 +57,45 @@ const documentTitle =
     : withShortBrand.length <= 60
       ? withShortBrand
       : withBrand);
+
+const siteUrl = Astro.site?.href?.replace(/\/$/, '') || 'https://torontorestaurantgrowth.ca';
+const pageUrl = new URL(Astro.url.pathname, Astro.site).href;
+const organization = {
+  '@type': 'Organization',
+  name: siteName,
+  url: siteUrl,
+  logo: `${siteUrl}${trgLogo.mark}`,
+};
+
+function publicImage(src: string | undefined) {
+  if (!src) return undefined;
+  if (/^https?:\/\//i.test(src)) return src;
+  if (src.startsWith('/')) return `${siteUrl}${src}`;
+  return undefined;
+}
+
+const image = publicImage(post.data.image);
+const blogPosting = {
+  '@context': 'https://schema.org',
+  '@type': 'BlogPosting',
+  headline: post.data.title,
+  datePublished: post.data.publishDate,
+  dateModified: post.data.publishDate,
+  author: { ...organization },
+  publisher: { ...organization },
+  mainEntityOfPage: {
+    '@type': 'WebPage',
+    '@id': pageUrl,
+  },
+  ...(image ? { image } : {}),
+};
 ---
 
 <BaseLayout
   title={documentTitle}
   description={post.data.description}
+  breadcrumbLabel={post.data.title}
+  extraSchema={blogPosting}
 >
   <main>
     <PageIntro title={post.data.title} description={post.data.description} ctaLabel="Book a Free Google Audit" ctaHref="/contact/" />

@@ -8,6 +8,7 @@ const blog = defineCollection({
     description: z.string(),
     author: z.string().default("Toronto Restaurant Growth"),
     publishDate: z.string(),
+    image: z.string().optional(),
     category: z.string(),
     readTime: z.string().optional(),
     tags: z.array(z.string()).optional(),
