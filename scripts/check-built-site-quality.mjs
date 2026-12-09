@@ -22,6 +22,73 @@ function targetExists(pathname) {
   const path = decodeURIComponent(pathname).replace(/^\/+/, "");
   return existsSync(resolve(dist, path)) || existsSync(resolve(dist, path, "index.html"));
 }
+function assertStructuredData(file, path, jsonLd) {
+  if (file === "404.html") {
+    if (jsonLd.length) failures.push(`${file}: JSON-LD must be omitted`);
+    return;
+  }
+  const org = jsonLd.find((item) => item?.["@type"] === "ProfessionalService");
+  if (!org?.name || !org?.url) failures.push(`${file}: missing ProfessionalService JSON-LD`);
+  const crumbs = jsonLd.filter((item) => item?.["@type"] === "BreadcrumbList");
+  if (path === "/") {
+    if (crumbs.length) failures.push(`${file}: homepage must not emit BreadcrumbList`);
+    return;
+  }
+  if (crumbs.length !== 1) {
+    failures.push(`${file}: expected one BreadcrumbList`);
+  } else {
+    const list = crumbs[0].itemListElement;
+    if (!Array.isArray(list) || list.length < 2) failures.push(`${file}: BreadcrumbList needs Home and the current page`);
+    else {
+      if (list[0]?.name !== "Home") failures.push(`${file}: breadcrumb must start at Home`);
+      for (let index = 0; index < list.length; index++) {
+        const entry = list[index];
+        if (entry?.["@type"] !== "ListItem" || entry.position !== index + 1 || typeof entry.name !== "string" || !entry.name) {
+          failures.push(`${file}: BreadcrumbList item ${index + 1} is incomplete`);
+          continue;
+        }
+        try {
+          const url = new URL(entry.item);
+          if (url.origin !== origin) failures.push(`${file}: breadcrumb URL is off-site ${entry.item}`);
+        } catch { failures.push(`${file}: breadcrumb item is not absolute`); }
+      }
+      try {
+        const current = new URL(list[list.length - 1].item);
+        if (current.origin !== origin || current.pathname !== path) failures.push(`${file}: breadcrumb current URL ${list[list.length - 1].item}`);
+      } catch { /* reported above */ }
+    }
+  }
+  const isPost = path.startsWith("/blog/") && path !== "/blog/";
+  const posts = jsonLd.filter((item) => item?.["@type"] === "BlogPosting");
+  if (!isPost) {
+    if (posts.length) failures.push(`${file}: BlogPosting is only for blog posts`);
+    return;
+  }
+  if (posts.length !== 1) {
+    failures.push(`${file}: expected one BlogPosting`);
+    return;
+  }
+  const post = posts[0];
+  if (typeof post.headline !== "string" || !post.headline.trim()) failures.push(`${file}: BlogPosting headline is missing`);
+  for (const key of ["datePublished", "dateModified"]) {
+    if (typeof post[key] !== "string" || !post[key] || Number.isNaN(Date.parse(post[key]))) failures.push(`${file}: BlogPosting ${key} is missing`);
+  }
+  for (const key of ["author", "publisher"]) {
+    const value = post[key];
+    if (value?.["@type"] !== "Organization" || value.name !== org?.name || value.url !== org?.url || !value.logo) {
+      failures.push(`${file}: BlogPosting ${key} must match the site organization`);
+    }
+  }
+  const mainId = typeof post.mainEntityOfPage === "string" ? post.mainEntityOfPage : post.mainEntityOfPage?.["@id"];
+  try {
+    const mainUrl = new URL(mainId);
+    if (mainUrl.origin !== origin || mainUrl.pathname !== path) failures.push(`${file}: BlogPosting mainEntityOfPage ${mainId}`);
+  } catch { failures.push(`${file}: BlogPosting mainEntityOfPage is missing`); }
+  if (post.image != null && post.image !== "") {
+    const imageUrl = typeof post.image === "string" ? post.image : post.image?.url;
+    if (typeof imageUrl !== "string" || !imageUrl) failures.push(`${file}: BlogPosting image is present but empty`);
+  }
+}
 
 const titles = new Map();
 const descriptions = new Map();
@@ -70,13 +137,18 @@ for (const file of htmlFiles) {
     }
   }
 
+  const jsonLd = [];
   for (const match of html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
     schemas++;
     try {
       const root = JSON.parse(match[1]);
-      for (const item of (Array.isArray(root) ? root : [root])) if (!item?.["@context"] || !item?.["@type"]) throw new Error("missing @context/@type");
+      for (const item of (Array.isArray(root) ? root : [root])) {
+        if (!item?.["@context"] || !item?.["@type"]) throw new Error("missing @context/@type");
+        jsonLd.push(item);
+      }
     } catch (error) { failures.push(`${file}: invalid JSON-LD (${error.message})`); }
   }
+  assertStructuredData(file, path, jsonLd);
 
   for (const tag of [...html.matchAll(/<(?:a|link|script|img|source)\b[^>]*>/gi)].map((m) => m[0])) {
     const refs = [attr(tag, "href"), attr(tag, "src")].filter(Boolean);

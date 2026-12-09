@@ -5,6 +5,7 @@ import Footer from '../components/Footer.astro';
 import ConsentHead from '../components/ConsentHead.astro';
 import ConsentBanner from '../components/ConsentBanner.astro';
 import { siteName, sitePhone, siteProfiles, trgLogo } from '../data/branding';
+import { footerLocations, footerResources, footerServices, mainNav } from '../data/navigation';
 
 export interface Props {
   title?: string;
@@ -13,6 +14,9 @@ export interface Props {
   canonicalURL?: string;
   ogImage?: string;
   schema?: object | object[];
+  extraSchema?: object | object[];
+  /** Visible page name when it differs from the document title. */
+  breadcrumbLabel?: string;
   noindex?: boolean;
   omitCanonical?: boolean;
 }
@@ -24,6 +28,8 @@ const {
   canonicalURL = new URL(Astro.url.pathname, Astro.site).href,
   ogImage = "/og-default.png",
   schema,
+  extraSchema,
+  breadcrumbLabel,
   noindex = false,
   omitCanonical = false,
 } = Astro.props;
@@ -31,7 +37,7 @@ const {
 const siteUrl = Astro.site?.href?.replace(/\/$/, '') || 'https://torontorestaurantgrowth.ca';
 const ogImageUrl = ogImage.startsWith('http') ? ogImage : `${siteUrl}${ogImage}`;
 const logoUrl = `${siteUrl}${trgLogo.mark}`;
-const schemas = schema ? (Array.isArray(schema) ? schema : [schema]) : [{
+const orgSchema = {
   '@context': 'https://schema.org',
   '@type': 'ProfessionalService',
   name: siteName,
@@ -46,7 +52,58 @@ const schemas = schema ? (Array.isArray(schema) ? schema : [schema]) : [{
   ],
   serviceType: 'Restaurant SEO and restaurant marketing',
   sameAs: siteProfiles.map((profile) => profile.href),
-}];
+};
+
+const crumbLabelByHref = new Map<string, string>();
+for (const item of [...mainNav, ...footerServices, ...footerLocations, ...footerResources]) {
+  if (!crumbLabelByHref.has(item.href)) crumbLabelByHref.set(item.href, item.label);
+}
+
+function breadcrumbList() {
+  if (Astro.url.pathname === '/') return null;
+  const segments = Astro.url.pathname.split('/').filter(Boolean);
+  const itemListElement = [
+    {
+      '@type': 'ListItem',
+      position: 1,
+      name: 'Home',
+      item: `${siteUrl}/`,
+    },
+  ];
+  for (let i = 0; i < segments.length - 1; i++) {
+    const href = `/${segments.slice(0, i + 1).join('/')}/`;
+    const name = crumbLabelByHref.get(href);
+    if (!name) continue;
+    itemListElement.push({
+      '@type': 'ListItem',
+      position: itemListElement.length + 1,
+      name,
+      item: `${siteUrl}${href}`,
+    });
+  }
+  // ponytail: leaf name is the document title unless the page passes breadcrumbLabel
+  const currentName = (breadcrumbLabel?.trim() || title.replace(/\s+[|—–-]\s+(?:Toronto Restaurant Growth|TRG)\s*$/u, '').trim());
+  if (!currentName) return null;
+  itemListElement.push({
+    '@type': 'ListItem',
+    position: itemListElement.length + 1,
+    name: currentName,
+    item: new URL(Astro.url.pathname, Astro.site).href,
+  });
+  if (itemListElement.length < 2) return null;
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement,
+  };
+}
+
+const useDefaultSchema = schema == null;
+const extraSchemas = extraSchema == null ? [] : (Array.isArray(extraSchema) ? extraSchema : [extraSchema]);
+const breadcrumb = useDefaultSchema ? breadcrumbList() : null;
+const schemas = useDefaultSchema
+  ? [orgSchema, ...extraSchemas, ...(breadcrumb ? [breadcrumb] : [])]
+  : (Array.isArray(schema) ? schema : [schema]);
 ---
 
 <!doctype html>
