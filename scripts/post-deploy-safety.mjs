@@ -9,6 +9,59 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+const APPROVED_HOMEPAGE_TITLES = new Set([
+  "Restaurant Marketing Agency Toronto | Local SEO & Maps",
+]);
+
+// BaseLayout fallback. It contains "Restaurant Marketing", so the phrase
+// check alone would treat a missing homepage title as healthy.
+const DEFAULT_HOMEPAGE_TITLES = new Set([
+  "toronto restaurant growth | restaurant marketing agency",
+]);
+
+const ERROR_HOMEPAGE_TITLE =
+  /^(?:untitled|astro|error|not found|page not found|access denied|just a moment\.{0,3}|attention required!?(?:\s*\|\s*cloudflare)?|(?:404|500|502|503|522|523|524)(?:\s+.+)?|bad gateway|service unavailable|internal server error|connection timed out)$/i;
+
+const ERROR_HOMEPAGE_TITLE_PHRASE =
+  /\b(?:404|500|502|503|522|523|524)\b|\b(?:bad gateway|service unavailable|page not found|just a moment|attention required|connection timed out|cloudflare)\b/i;
+
+function decodeTitle(value) {
+  return value
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : _;
+    })
+    .replace(/&#(\d+);/g, (entity, num) => {
+      const code = Number(num);
+      return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : entity;
+    })
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;|&#0*39;/gi, "'")
+    .replace(/&amp;/gi, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function homepageTitleText(html) {
+  const match = String(html).match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  return match ? decodeTitle(match[1]) : "";
+}
+
+export function isValidHomepageTitle(title) {
+  const text = String(title ?? "").replace(/\s+/g, " ").trim();
+  if (!text) return false;
+  if (DEFAULT_HOMEPAGE_TITLES.has(text.toLowerCase())) return false;
+  if (ERROR_HOMEPAGE_TITLE.test(text) || ERROR_HOMEPAGE_TITLE_PHRASE.test(text)) return false;
+  if (APPROVED_HOMEPAGE_TITLES.has(text)) return true;
+  return /restaurant marketing/i.test(text);
+}
+
 async function fetchText(fetchImpl, url) {
   const response = await fetchImpl(url, {
     redirect: "follow",
@@ -70,10 +123,7 @@ export async function verifyProduction({
   ]);
 
   assert(home.response.status === 200, `Homepage returned ${home.response.status}`);
-  assert(
-    /<title>[^<]*Toronto Restaurant Growth[^<]*<\/title>/i.test(home.text),
-    "Homepage title is invalid",
-  );
+  assert(isValidHomepageTitle(homepageTitleText(home.text)), "Homepage title is invalid");
   assert(home.text.includes("GTM-WH4XSW4L"), "GTM container is missing");
   assert(
     home.text.includes('rel="canonical" href="https://torontorestaurantgrowth.ca/"'),

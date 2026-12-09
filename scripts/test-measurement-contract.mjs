@@ -13,6 +13,8 @@ import {
 import { verifySyntheticTallyReceipt } from "./verify-synthetic-tally-receipt.mjs";
 import {
   buildRollbackRequest,
+  homepageTitleText,
+  isValidHomepageTitle,
   selectLastKnownGoodDeployment,
   verifyProduction,
 } from "./post-deploy-safety.mjs";
@@ -395,13 +397,48 @@ test("IndexNow source key is exact", async () => {
   assert.equal(key, `${INDEXNOW_KEY}\n`);
 });
 
+test("homepage title check accepts the live title and rejects breakage", () => {
+  const encoded = "<title>Restaurant Marketing Agency Toronto | Local SEO &amp; Maps</title>";
+  const liveTitle = "Restaurant Marketing Agency Toronto | Local SEO & Maps";
+  assert.equal(homepageTitleText(encoded), liveTitle);
+  assert.equal(isValidHomepageTitle(liveTitle), true);
+  assert.equal(isValidHomepageTitle("Restaurant Marketing for independent restaurants"), true);
+
+  for (const title of [
+    "",
+    "   ",
+    "Toronto Restaurant Growth",
+    "Toronto Restaurant Growth | Restaurant Marketing Agency",
+    "Just a moment...",
+    "Attention Required! | Cloudflare",
+    "502 Bad Gateway",
+    "Page Not Found",
+    "Untitled",
+  ]) {
+    assert.equal(isValidHomepageTitle(title), false, title || "(empty)");
+  }
+  assert.equal(isValidHomepageTitle(homepageTitleText("<html></html>")), false);
+});
+
+test("production verification rejects a default homepage title", async () => {
+  const fetchImpl = async () =>
+    response(
+      200,
+      "<title>Toronto Restaurant Growth | Restaurant Marketing Agency</title>",
+    );
+  await assert.rejects(
+    verifyProduction({ fetchImpl, profile: "baseline" }),
+    /Homepage title is invalid/,
+  );
+});
+
 test("production verification covers metadata, Tally success, IndexNow, crawl files, and 404", async () => {
   const fetchImpl = async (url) => {
     const path = new URL(url).pathname;
     if (path === "/") {
       return response(
         200,
-        `<title>Toronto Restaurant Growth</title><meta name="description" content="Restaurant marketing"><link rel="canonical" href="https://torontorestaurantgrowth.ca/"><script>GTM-WH4XSW4L;event: 'email_click'</script>`,
+        `<title>Restaurant Marketing Agency Toronto | Local SEO &amp; Maps</title><meta name="description" content="Restaurant marketing"><link rel="canonical" href="https://torontorestaurantgrowth.ca/"><script>GTM-WH4XSW4L;event: 'email_click'</script>`,
       );
     }
     if (path === "/contact/") {
@@ -460,7 +497,7 @@ test("production verification covers metadata, Tally success, IndexNow, crawl fi
 test("production verification fails closed on a different release commit", async () => {
   const fetchImpl = async (url) => {
     const path = new URL(url).pathname;
-    if (path === "/") return response(200, '<title>Toronto Restaurant Growth</title><meta name="description" content="Restaurant marketing"><link rel="canonical" href="https://torontorestaurantgrowth.ca/"><script>GTM-WH4XSW4L;event: \'email_click\'</script>');
+    if (path === "/") return response(200, '<title>Restaurant Marketing Agency Toronto | Local SEO &amp; Maps</title><meta name="description" content="Restaurant marketing"><link rel="canonical" href="https://torontorestaurantgrowth.ca/"><script>GTM-WH4XSW4L;event: \'email_click\'</script>');
     if (path === "/contact/") return response(200, '<title>Contact</title><meta name="description" content="Contact TRG"><link rel="canonical" href="https://torontorestaurantgrowth.ca/contact/"><iframe src="https://tally.so/embed/2Evezg" data-tally-form-id="2Evezg"></iframe><script src="/_astro/tally.js"></script>');
     if (path === "/resources/google-review-response-templates/") return response(200, '<title>Review templates</title><meta name="description" content="Review templates"><link rel="canonical" href="https://torontorestaurantgrowth.ca/resources/google-review-response-templates/"><iframe src="https://tally.so/embed/Xxg9Kd" data-tally-form-id="Xxg9Kd"></iframe>');
     if (path === "/_astro/tally.js") return response(200, 'const origin="https://tally.so";const event="Tally.FormSubmitted";dataLayer.push({event:"generate_lead",submission_id:"id",event_id:"id.generate_lead"})');
